@@ -600,3 +600,10 @@ img { max-width: 100%; display: block; }
   .hero__actions { flex-direction: column; }
   .hero__actions .btn { text-align: center; }
 }
+
+/* ── HERO BRAND ON MOBILE ── */
+@media (max-width: 600px) {
+  .hero__brand { flex-direction: column; align-items: flex-start !important; gap: 16px !important; }
+  .hero__brand .hero__logo { height: 96px !important; }
+  .hero__brand .hero__title { font-size: clamp(30px, 9vw, 40px); }
+}
