@@ -80,7 +80,7 @@ function observeCards() {
 
 // ── PARSE FRONTMATTER ──
 function parseFrontmatter(text) {
-  const match = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  const match = text.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!match) return null;
 
   const frontmatter = {};
@@ -94,24 +94,53 @@ function parseFrontmatter(text) {
   return frontmatter;
 }
 
+// ── LOAD CONTENT FROM REPO (кеш на 10 хв, щоб не впиратися в ліміт GitHub API) ──
+const REPO = 'lorry-ua/connecta-site';
+const CACHE_TTL = 10 * 60 * 1000;
+const memCache = {};
+
+async function loadFolder(folder) {
+  if (memCache[folder]) return memCache[folder];
+  const key = 'cms:' + folder;
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (cached && Date.now() - cached.t < CACHE_TTL) return (memCache[folder] = cached.items);
+  } catch (e) {}
+
+  const response = await fetch(`https://api.github.com/repos/${REPO}/contents/${folder}`);
+  if (!response.ok) throw new Error('GitHub API ' + response.status);
+  const files = await response.json();
+  const mdFiles = files.filter(f => f.name.endsWith('.md'));
+
+  const items = (await Promise.all(mdFiles.map(async file => {
+    // файли лежать і на самому сайті, тож беремо їх звідси
+    const res = await fetch(`/${folder}/${encodeURIComponent(file.name)}`);
+    const text = res.ok ? await res.text() : await (await fetch(file.download_url)).text();
+    const item = parseFrontmatter(text);
+    if (item) item.file = file.name;
+    return item;
+  }))).filter(Boolean);
+
+  memCache[folder] = items;
+  try { sessionStorage.setItem(key, JSON.stringify({ t: Date.now(), items })); } catch (e) {}
+  return items;
+}
+
+function escapeAttr(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
 // ── LOAD NEWS ──
 async function loadNews(lang) {
   const newsGrid = document.getElementById('news-grid');
   if (!newsGrid) return;
 
-  const repoOwner = 'lorry-ua';
-  const repoName = 'connecta-site';
   const folder = lang === 'uk' ? 'uk/news' : 'en/news';
-  const apiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/contents/${folder}`;
 
   try {
-    const response = await fetch(apiUrl);
-    if (!response.ok) throw new Error('Помилка');
+    const newsItems = await loadFolder(folder);
 
-    const files = await response.json();
-    const mdFiles = files.filter(f => f.name.endsWith('.md'));
-
-    if (mdFiles.length === 0) {
+    if (newsItems.length === 0) {
       newsGrid.innerHTML = `
         <article class="news-card">
           <div class="news-card__tag">${lang === 'uk' ? 'Анонс' : 'Announcement'}</div>
@@ -122,28 +151,18 @@ async function loadNews(lang) {
       return;
     }
 
-    const newsItems = await Promise.all(
-      mdFiles.map(async file => {
-        const fileResponse = await fetch(file.download_url);
-        const text = await fileResponse.text();
-        return parseFrontmatter(text);
-      })
-    );
-
-    newsItems.sort((a, b) => {
+    newsGrid.innerHTML = newsItems.slice().sort((a, b) => {
       const dateA = a.date ? a.date.split('.').reverse().join('') : '0';
       const dateB = b.date ? b.date.split('.').reverse().join('') : '0';
       return dateB.localeCompare(dateA);
-    });
-
-    newsGrid.innerHTML = newsItems.map(item => `
+    }).map(item => `
       <article class="news-card">
-        ${item.image ? `<img src="${item.image}" alt="${item.title}" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
+        ${item.image ? `<img src="${escapeAttr(item.image)}" alt="${escapeAttr(item.title)}" loading="lazy" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
         <div class="news-card__tag">${item.tag || (lang === 'uk' ? 'Новина' : 'News')}</div>
         <div class="news-card__date">${item.date || ''}</div>
         <h3 class="news-card__title">${item.title || ''}</h3>
         <p class="news-card__excerpt">${item.excerpt || ''}</p>
-        <a href="news-single.html?file=${encodeURIComponent(item.title)}&lang=${lang}" class="news-card__link">
+        <a href="news-single.html?file=${encodeURIComponent(item.file)}&lang=${lang}" class="news-card__link">
           ${lang === 'uk' ? 'Читати далі →' : 'Read more →'}
         </a>
       </article>
@@ -161,29 +180,15 @@ async function loadProjects(lang) {
   const grid = document.getElementById('projects-grid');
   if (!grid) return;
 
-  const repoOwner = 'lorry-ua';
-  const repoName = 'connecta-site';
   const folder = lang === 'uk' ? 'uk/projects' : 'en/projects';
-  const apiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/contents/${folder}`;
 
   try {
-    const response = await fetch(apiUrl);
-    const files = await response.json();
-    const mdFiles = files.filter(f => f.name.endsWith('.md'));
-
-    if (mdFiles.length === 0) return;
-
-    const projects = await Promise.all(
-      mdFiles.map(async file => {
-        const fileResponse = await fetch(file.download_url);
-        const text = await fileResponse.text();
-        return parseFrontmatter(text);
-      })
-    );
+    const projects = await loadFolder(folder);
+    if (projects.length === 0) return;
 
     grid.innerHTML = projects.map(item => `
       <article class="news-card">
-        ${item.image ? `<img src="${item.image}" alt="${item.title}" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
+        ${item.image ? `<img src="${escapeAttr(item.image)}" alt="${escapeAttr(item.title)}" loading="lazy" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
         <div class="news-card__tag">${item.direction || ''}</div>
         <div class="news-card__tag" style="background:rgba(34,197,94,0.1);color:#16a34a;">${item.status || ''}</div>
         <h3 class="news-card__title">${item.title || ''}</h3>
@@ -202,32 +207,17 @@ async function loadPartners() {
   const grid = document.getElementById('partners-grid');
   if (!grid) return;
 
-  const repoOwner = 'lorry-ua';
-  const repoName = 'connecta-site';
-  const apiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/contents/partners`;
-
   try {
-    const response = await fetch(apiUrl);
-    const files = await response.json();
-    const mdFiles = files.filter(f => f.name.endsWith('.md'));
-
-    if (mdFiles.length === 0) return;
-
-    const partners = await Promise.all(
-      mdFiles.map(async file => {
-        const fileResponse = await fetch(file.download_url);
-        const text = await fileResponse.text();
-        return parseFrontmatter(text);
-      })
-    );
+    const partners = await loadFolder('partners');
+    if (partners.length === 0) return;
 
     grid.innerHTML = partners.map(partner => `
       <div class="partner-item">
         ${partner.url
-          ? `<a href="${partner.url}" target="_blank" rel="noopener">
-               <img src="${partner.logo}" alt="${partner.title}">
+          ? `<a href="${escapeAttr(partner.url)}" target="_blank" rel="noopener">
+               <img src="${escapeAttr(partner.logo)}" alt="${escapeAttr(partner.title)}" loading="lazy">
              </a>`
-          : `<img src="${partner.logo}" alt="${partner.title}">`
+          : `<img src="${escapeAttr(partner.logo)}" alt="${escapeAttr(partner.title)}" loading="lazy">`
         }
       </div>
     `).join('');
@@ -247,11 +237,12 @@ form.addEventListener('submit', async (e) => {
   const formData = new FormData(form);
 
   try {
-    await fetch('/', {
+    const response = await fetch('/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(formData).toString()
     });
+    if (!response.ok) throw new Error('Form ' + response.status);
 
     btn.textContent = currentLang === 'uk' ? '✓ Надіслано!' : '✓ Sent!';
     btn.style.background = '#22c55e';
