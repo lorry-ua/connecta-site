@@ -78,22 +78,6 @@ function observeCards() {
   });
 }
 
-// ── PARSE FRONTMATTER ──
-function parseFrontmatter(text) {
-  const match = text.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  if (!match) return null;
-
-  const frontmatter = {};
-  match[1].split('\n').forEach(line => {
-    const [key, ...rest] = line.split(':');
-    if (key && rest.length) {
-      frontmatter[key.trim()] = rest.join(':').trim().replace(/^["']|["']$/g, '');
-    }
-  });
-  frontmatter.body = match[2].trim();
-  return frontmatter;
-}
-
 // ── LOAD CONTENT FROM REPO (кеш на 10 хв, щоб не впиратися в ліміт GitHub API) ──
 const REPO = 'lorry-ua/connecta-site';
 const CACHE_TTL = 10 * 60 * 1000;
@@ -126,10 +110,6 @@ async function loadFolder(folder) {
   return items;
 }
 
-function escapeAttr(str) {
-  return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-}
-
 // ── LOAD NEWS ──
 async function loadNews(lang) {
   const newsGrid = document.getElementById('news-grid');
@@ -139,12 +119,13 @@ async function loadNews(lang) {
 
   try {
     const newsItems = await loadFolder(folder);
+    if (lang !== currentLang) return;
 
     if (newsItems.length === 0) {
       newsGrid.innerHTML = `
         <article class="news-card">
           <div class="news-card__tag">${lang === 'uk' ? 'Анонс' : 'Announcement'}</div>
-          <div class="news-card__date">29.06.2025</div>
+          <div class="news-card__date">29.06.2026</div>
           <h3 class="news-card__title">${lang === 'uk' ? 'ГО «Коннекта» розпочинає свою діяльність' : 'NGO Connecta begins its activities'}</h3>
           <p class="news-card__excerpt">${lang === 'uk' ? 'Ми раді оголосити про початок роботи нашої організації.' : 'We are pleased to announce the launch of our organization.'}</p>
         </article>`;
@@ -157,11 +138,11 @@ async function loadNews(lang) {
       return dateB.localeCompare(dateA);
     }).map(item => `
       <article class="news-card">
-        ${item.image ? `<img src="${escapeAttr(item.image)}" alt="${escapeAttr(item.title)}" loading="lazy" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
+        ${item.image ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.title)}" loading="lazy" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
         <div class="news-card__tag">${item.tag || (lang === 'uk' ? 'Новина' : 'News')}</div>
         <div class="news-card__date">${item.date || ''}</div>
-        <h3 class="news-card__title">${item.title || ''}</h3>
-        <p class="news-card__excerpt">${item.excerpt || ''}</p>
+        <h3 class="news-card__title">${escapeHtml(item.title)}</h3>
+        <p class="news-card__excerpt">${escapeHtml(item.excerpt)}</p>
         <a href="news-single.html?file=${encodeURIComponent(item.file)}&lang=${lang}" class="news-card__link">
           ${lang === 'uk' ? 'Читати далі →' : 'Read more →'}
         </a>
@@ -176,6 +157,8 @@ async function loadNews(lang) {
 }
 
 // ── LOAD PROJECTS ──
+let projectsEmptyHtml = null; // початковий блок «Проекти незабаром з'являться»
+
 async function loadProjects(lang) {
   const grid = document.getElementById('projects-grid');
   if (!grid) return;
@@ -183,16 +166,26 @@ async function loadProjects(lang) {
   const folder = lang === 'uk' ? 'uk/projects' : 'en/projects';
 
   try {
+    if (projectsEmptyHtml === null) projectsEmptyHtml = grid.innerHTML;
     const projects = await loadFolder(folder);
-    if (projects.length === 0) return;
+    if (lang !== currentLang) return;
+    if (projects.length === 0) {
+      // цією мовою проектів немає — не лишаємо картки іншою мовою
+      grid.innerHTML = projectsEmptyHtml;
+      grid.querySelectorAll('[data-uk]').forEach(el => { el.textContent = el.getAttribute(`data-${lang}`); });
+      return;
+    }
 
     grid.innerHTML = projects.map(item => `
       <article class="news-card">
-        ${item.image ? `<img src="${escapeAttr(item.image)}" alt="${escapeAttr(item.title)}" loading="lazy" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
+        ${item.image ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.title)}" loading="lazy" style="width:100%;height:auto;border-radius:8px;margin-bottom:8px;">` : ''}
         <div class="news-card__tag">${item.direction || ''}</div>
         <div class="news-card__tag" style="background:rgba(34,197,94,0.1);color:#16a34a;">${item.status || ''}</div>
-        <h3 class="news-card__title">${item.title || ''}</h3>
-        <p class="news-card__excerpt">${item.excerpt || ''}</p>
+        <h3 class="news-card__title">${escapeHtml(item.title)}</h3>
+        <p class="news-card__excerpt">${escapeHtml(item.excerpt)}</p>
+        ${item.body ? `<a href="project-single.html?file=${encodeURIComponent(item.file)}&lang=${lang}" class="news-card__link">
+          ${lang === 'uk' ? 'Детальніше →' : 'Learn more →'}
+        </a>` : ''}
       </article>
     `).join('');
 
@@ -214,10 +207,10 @@ async function loadPartners() {
     grid.innerHTML = partners.map(partner => `
       <div class="partner-item">
         ${partner.url
-          ? `<a href="${escapeAttr(partner.url)}" target="_blank" rel="noopener">
-               <img src="${escapeAttr(partner.logo)}" alt="${escapeAttr(partner.title)}" loading="lazy">
+          ? `<a href="${escapeHtml(partner.url)}" target="_blank" rel="noopener">
+               <img src="${escapeHtml(partner.logo)}" alt="${escapeHtml(partner.title)}" loading="lazy">
              </a>`
-          : `<img src="${escapeAttr(partner.logo)}" alt="${escapeAttr(partner.title)}" loading="lazy">`
+          : `<img src="${escapeHtml(partner.logo)}" alt="${escapeHtml(partner.title)}" loading="lazy">`
         }
       </div>
     `).join('');
